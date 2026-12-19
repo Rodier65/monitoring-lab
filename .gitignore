@@ -3,3 +3,4 @@ grafana-data/
 *.log
 loki/loki-data/
 alloy/alloy-data/
+secrets/

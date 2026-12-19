@@ -5,10 +5,11 @@ services:
     restart: unless-stopped
 
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
 
     volumes:
       - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ../secrets/brevo_smtp_password:/etc/alertmanager/secrets/brevo_smtp_password:ro
 
     command:
       - "--config.file=/etc/alertmanager/alertmanager.yml"
