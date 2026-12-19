@@ -1,3 +1,4 @@
+
 groups:
   - name: monitoring
     rules:
@@ -9,3 +10,23 @@ groups:
         annotations:
           summary: "Node Exporter is down"
           description: "Node Exporter has been unavailable for more than 1 minute."
+
+      - alert: HighContainerCPUUsage
+        expr: |
+          (
+            sum by (name) (
+              rate(
+                container_cpu_usage_seconds_total{
+                  name!="",
+                  name!="nginx-test-2",
+                  name!="cadvisor"
+                }[5m]
+              )
+            ) * 100
+          ) > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage detected"
+          description: "Container {{ $labels.name }} has been using more than 80% of one CPU core for over 5 minutes."
