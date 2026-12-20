@@ -1,127 +1,82 @@
-# Monitoring Lab
+# 📊 Observability Lab
 
-A small observability stack I run with Docker Compose: container logs go through Grafana Alloy into Loki, Prometheus scrapes host metrics from Node Exporter, Grafana sits on top of both, and Alertmanager receives the alerts.
+> Centralized **metrics, logs, traces and email alerting** for a Linux VPS, Docker containers and an instrumented app — all in one Grafana.
 
-I built it to practice the full loop on something real: collect, store, query, alert, and check that the alert actually fires (and resolves) when something breaks.
-
-**Stack:** Docker Compose, Grafana, Loki, Grafana Alloy, Prometheus, Node Exporter, Alertmanager, PromQL, LogQL
+![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?logo=docker&logoColor=white)
+![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus&logoColor=white)
+![Grafana](https://img.shields.io/badge/Grafana_12-F46800?logo=grafana&logoColor=white)
+![Loki](https://img.shields.io/badge/Loki-F5A800?logo=grafana&logoColor=white)
+![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-425CC7?logo=opentelemetry&logoColor=white)
+![Nginx](https://img.shields.io/badge/Nginx-009639?logo=nginx&logoColor=white)
 
 ![Grafana dashboard](docs/grafana-dashboard.png)
-![NodeExporterDown alert in Alertmanager](docs/alertmanager-firing.png)
 
-## Architecture
+## ✨ Highlights
 
-```mermaid
-flowchart LR
-    C[Docker containers] -->|stdout / stderr| A[Alloy :12345]
-    A -->|push| L[Loki :3100]
-    NE[Node Exporter :9100] -->|scrape| P[Prometheus :9090]
-    P -->|alerts| AM[Alertmanager :9093]
-    L -->|LogQL| G[Grafana :3000]
-    P -->|PromQL| G
-```
+- 🟢 **Metrics** — host (Node Exporter), containers (cAdvisor) and app `/metrics` in Prometheus
+- 🟠 **Logs** — every Docker container's logs shipped by Grafana Alloy to Loki
+- 🟣 **Traces** — Flask → OpenTelemetry Collector → Tempo ([opentelemetry-lab](https://github.com/Rodier65/opentelemetry-lab))
+- 🔴 **Alerts** — Prometheus rules → Alertmanager → email via Brevo SMTP (TLS), **tested end to end**
+- 📈 **3 dashboards** — Infrastructure · Containers · App (request rate, 5xx, latency P50/P95/P99)
+- 🔐 **Secure config** — secrets outside Git, read-only mounts, changes only via Pull Request
 
-Each component has its own `docker-compose.yml`. They all join an external Docker network called `applications-network`, so services reach each other by name (`loki:3100`, `alertmanager:9093`, etc.).
+## 🏗️ Architecture
 
-## Getting started
+![Observability Lab Architecture](docs/architecture.png)
 
-```bash
-docker network create applications-network
+| Signal | Pipeline | Answers |
+|---|---|---|
+| 🟢 Metrics | Node Exporter · cAdvisor · Flask → **Prometheus** | *Is something overloaded or slow?* |
+| 🟠 Logs | Docker → **Alloy** → **Loki** | *What exactly happened?* |
+| 🟣 Traces | Flask → **OTel Collector** → **Tempo** | *Where does a request lose time?* |
+| 🔴 Alerts | Prometheus → **Alertmanager** → Brevo | *Who must know right now?* |
+| 🌐 Access | Internet → **Nginx** → Grafana (`127.0.0.1:3000`) | *Single public entry point* |
 
-docker compose -f loki/docker-compose.yml up -d
-docker compose -f alloy/docker-compose.yml up -d
-docker compose -f prometheus/docker-compose.yml up -d
-docker compose -f alertmanager/docker-compose.yml up -d
-docker compose up -d   # Grafana
-```
+The app, Collector and Tempo live in a [separate repo](https://github.com/Rodier65/opentelemetry-lab); both stacks share the Docker network `applications-network`.
 
-| Service      | URL                    |
-|--------------|------------------------|
-| Grafana      | http://localhost:3000  |
-| Prometheus   | http://localhost:9090  |
-| Alertmanager | http://localhost:9093  |
-| Alloy UI     | http://localhost:12345 |
+## 🚨 Alerting
 
-## Logs: Alloy → Loki
+| Alert | Condition | Severity |
+|---|---|---|
+| `NodeExporterDown` | exporter unreachable > 1 min | critical |
+| `HighContainerCPUUsage` | container > 80 % of one core for 5 min | warning |
 
-Alloy discovers containers through the Docker socket, so nothing has to be configured per container. The pipeline in `alloy/config.alloy`:
+**Validated:** rules checked with `promtool` → CPU stress container → alert `firing` → Alertmanager → email received via Brevo.
 
-```
-discovery.docker → discovery.relabel → loki.source.docker → loki.process → loki.write
-```
+![Alertmanager firing](docs/alertmanager-firing.png)
 
-Every stream gets a few labels (`container`, `platform=docker`, `environment=lab`), which makes filtering in Grafana straightforward:
-
-```logql
-{container="nginx-test-2"} |= "GET /"
-```
-
-## Metrics: Prometheus + Node Exporter
-
-Prometheus scrapes itself and Node Exporter every 15 seconds. The config and alert rules live in Git:
-
-```
-prometheus/
-├── prometheus.yml
-└── rules/
-    └── alerts.yml
-```
-
-## Alerting
-
-One rule for now: alert when Node Exporter has been unreachable for more than one minute.
-
-```yaml
-- alert: NodeExporterDown
-  expr: up{job="node-exporter"} == 0
-  for: 1m
-  labels:
-    severity: critical
-```
-
-I tested the whole failure and recovery path by stopping the container:
-
-1. `docker stop node-exporter`: Prometheus sees `up == 0`
-2. The rule goes `pending`, then `firing` after one minute
-3. Alertmanager receives `NodeExporterDown`
-4. `docker start node-exporter`: `up` goes back to 1 and the alert resolves
-
-Useful checks while testing:
+## 🚀 Quick start
 
 ```bash
-curl -s localhost:9090/api/v1/alertmanagers | jq .
-curl -s localhost:9090/api/v1/rules | jq '.data.groups[].rules[] | {name, state, health}'
-curl -s localhost:9093/api/v2/alerts | jq '.[] | {alert: .labels.alertname, status: .status.state}'
+docker network create applications-network   # once
+for s in loki alloy prometheus alertmanager; do
+  docker compose -f "$s/docker-compose.yml" up -d
+done
+docker compose up -d                          # Grafana + cAdvisor
 ```
 
-## How I work on it
+> Alertmanager needs the Brevo SMTP secret file at its configured path — never commit it.
 
-Changes are made locally on a `feature/*` branch, tested, then merged into `main` through a pull request before being deployed to my VPS. I don't edit config directly on the server.
+## 📁 Structure
 
-## Project structure
-
-```
+```text
 monitoring-lab/
-├── alertmanager/
-│   ├── alertmanager.yml
-│   └── docker-compose.yml
-├── alloy/
-│   ├── config.alloy
-│   └── docker-compose.yml
-├── loki/
-│   └── docker-compose.yml
-├── prometheus/
-│   ├── docker-compose.yml
-│   ├── prometheus.yml
-│   └── rules/
-│       └── alerts.yml
-├── docker-compose.yml
-└── README.md
+├── alertmanager/   alertmanager.yml · docker-compose.yml
+├── alloy/          config.alloy · docker-compose.yml
+├── loki/           docker-compose.yml
+├── prometheus/     prometheus.yml · rules/alerts.yml · docker-compose.yml
+├── docs/           architecture.png · grafana-dashboard.png · alertmanager-firing.png
+└── docker-compose.yml   # Grafana + cAdvisor
 ```
 
-## What's next
+## 🔭 Roadmap
 
-- Send notifications from Alertmanager (email or Slack)
-- Grafana dashboards provisioned as code
-- Move the same setup to Kubernetes (K3s) with Helm and Argo CD
-- Instrument my BMI calculator app (Spring Boot + Micrometer) and add application-level alerts
+- [ ] HTTPS for Grafana (Let's Encrypt)
+- [ ] Dashboards & datasources as code
+- [ ] GitOps with Argo CD
+- [ ] Kubernetes / EKS monitoring
+- [ ] Integration with the BMI cloud-native platform
+
+---
+
+👤 **Clin Rodier Motchimie** — DevOps / Cloud Engineer · [GitHub](https://github.com/Rodier65) · [lacasadevops.de](https://lacasadevops.de)
