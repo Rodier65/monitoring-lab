@@ -68,6 +68,20 @@ monitoring-lab/
 ├── docs/           architecture.png · grafana-dashboard.png · alertmanager-firing.png
 └── docker-compose.yml   # Grafana + cAdvisor
 ```
+## Infrastructure Monitoring Dashboard
+
+The Infrastructure Overview dashboard provides real-time visibility into VPS resources.
+
+![Infrastructure Overview](docs/infrastructure-overview.png)
+
+### Monitored metrics
+
+- **CPU Usage:** CPU utilization.
+- **RAM Usage:** Memory utilization.
+- **Disk Usage:** Root filesystem (`/`) utilization.
+- **Network Traffic:** Incoming (Receive) and outgoing (Transmit) traffic.
+- **System Load:** Load averages over 1, 5 and 15 minutes.
+
 
 ## 🔭 Roadmap
 
